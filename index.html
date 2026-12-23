@@ -857,6 +857,41 @@
             document.getElementById("registerPanel").style.display = "none";
             document.getElementById("verifyPanel").style.display = "block";
         }
+        // =======================================
+        // GET COGNITO ACCESS TOKEN
+        // =======================================
+
+        function getAccessToken() {
+            return new Promise((resolve, reject) => {
+                if (!userPool) {
+                    reject(new Error("Cognito is not initialized. Please log in again."));
+                    return;
+                }
+
+                const currentUser = userPool.getCurrentUser();
+
+                if (!currentUser) {
+                    reject(new Error("Please log in to continue."));
+                    return;
+                }
+
+                currentUser.getSession(function (error, session) {
+                    if (error || !session || !session.isValid()) {
+                        reject(new Error("Your login session has expired. Please log in again."));
+                        return;
+                    }
+
+                    const token = session.getAccessToken().getJwtToken();
+
+                    if (!token) {
+                        reject(new Error("Unable to retrieve your access token."));
+                        return;
+                    }
+
+                    resolve(token);
+                });
+            });
+        }
 
         // =======================================
         // SESSION CHECK
@@ -1271,9 +1306,11 @@
 
         async function submitBooking(event) {
             event.preventDefault();
+
             if (!selectedEvent) return;
 
             const quantity = Number(document.getElementById("ticketQuantity").value);
+
             const booking = {
                 name: document.getElementById("customerName").value.trim(),
                 email: document.getElementById("customerEmail").value.trim(),
@@ -1287,29 +1324,42 @@
 
             button.disabled = true;
             button.textContent = "Sending...";
-            message.textContent = "Sending your booking to AWS...";
+            message.textContent = "Authenticating and sending booking...";
 
             try {
+                const token = await getAccessToken();
+
                 const response = await fetch(`${API_BASE_URL}/bookings`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${token}`
+                    },
                     body: JSON.stringify(booking)
                 });
 
                 const result = await response.json();
-                if (!response.ok) throw new Error(result.error || result.message || "Booking failed");
+
+                if (!response.ok) {
+                    throw new Error(result.message || result.error || "Booking failed");
+                }
 
                 const saved = result.booking || {};
                 const bookingId = saved.bookingId || result.bookingId || "Created";
 
                 form.style.display = "none";
+
                 message.innerHTML = `
-            <br><strong style="color:var(--accent)">Booking Successful!</strong><br><br>
+            <br>
+            <strong style="color:var(--accent)">Booking Successful!</strong>
+            <br><br>
             Booking ID: ${escapeHTML(bookingId)}<br>
             Event: ${escapeHTML(booking.event)}<br>
             Tickets: ${quantity}<br>
-            Estimated total: ₹${selectedEvent.price * quantity}<br><br>
-            <small>This confirms a booking record only. No payment has been processed.</small>`;
+            Estimated total: ₹${selectedEvent.price * quantity}
+            <br><br>
+            <small>This confirms a booking record only. No payment has been processed.</small>
+        `;
 
             } catch (error) {
                 message.textContent = "Booking failed: " + error.message;
@@ -1328,10 +1378,21 @@
         // =======================================
 
         async function getBookings() {
-            const response = await fetch(`${API_BASE_URL}/bookings`);
+            const token = await getAccessToken();
+
+            const response = await fetch(`${API_BASE_URL}/bookings`, {
+                method: "GET",
+                headers: {
+                    "Authorization": `Bearer ${token}`
+                }
+            });
+
             const data = await response.json();
 
-            if (!response.ok) throw new Error(data.error || data.message || "Unable to load bookings");
+            if (!response.ok) {
+                throw new Error(data.message || data.error || "Unable to load bookings");
+            }
+
             return Array.isArray(data.bookings) ? data.bookings : [];
         }
 
